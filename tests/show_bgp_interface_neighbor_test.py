@@ -8,7 +8,7 @@ from show import bgp_frr_v4, bgp_frr_v6
 
 
 @pytest.fixture(params=[bgp_frr_v4, bgp_frr_v6], ids=["ipv4", "ipv6"])
-def family(request):
+def family(request, setup_bgp_commands):
     return request.param
 
 
