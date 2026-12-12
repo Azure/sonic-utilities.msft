@@ -10312,6 +10312,7 @@ This command is used to add or remove mirroring sessions. Mirror session is iden
 This command supports configuring both SPAN/ERSPAN sessions.
 In SPAN user can configure mirroring of list of source ports/LAG to destination port in ingress/egress/both directions.
 In ERSPAN user can configure mirroring of list of source ports/LAG to a destination IP.
+The ERSPAN tunnel endpoints must be two IPv4 addresses or two IPv6 addresses. Specify host addresses without a prefix length or zone identifier.
 Both SPAN/ERSPAN support ACL based mirroring and can be used in ACL configurations.
 
 While adding a new ERSPAN session, users need to configure the following fields that are used while forwarding the mirrored packets.
@@ -10363,6 +10364,11 @@ These settings are stored in `PORT_MIRROR_SAMPLE`, separately from the ERSPAN ex
   --------  --------  --------  -----------  ------  ------  -----  -------  --------------  ----------  -----------  -------  ---------
   mrr_port  inactive  1.2.3.4   20.21.22.23  0x6558       8    100        0                  Ethernet0   both
   root@T1-2:~#
+  ```
+
+  Example with IPv6 tunnel endpoints:
+  ```
+  config mirror_session erspan add mrr_v6 2001:db8::1 2001:db8::2 8 64 0x8949
   ```
 
 While adding a new SPAN session, users need to configure the following fields that are used while forwarding the mirrored packets.
@@ -11214,7 +11220,7 @@ Default values are the following:
    - restoration time - 200ms
    - polling interval - 200ms
    - action - 'drop'
-   - pfc stat history - disable
+   - pfc stat history - disable (a port that already has a setting keeps it)
 
 Additionally if the number of ports the watchdog is enabled on exceeds 32, all times will be multiplied by roughly <num_ports\>/32. Only ports that PFC watchdog is actually configured on are counted, i.e. ports that have `pfc_enable` set in `PORT_QOS_MAP`; ports that are skipped because PFC is not enabled on them do not affect these times.
 
