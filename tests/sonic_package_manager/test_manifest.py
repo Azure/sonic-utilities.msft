@@ -37,6 +37,30 @@ def test_manifest_v1_service_spec():
     assert manifest['service']['asic-service']
 
 
+@pytest.mark.parametrize('name', ['', '../outside', '/tmp/outside', 'test/name',
+                                 'test\nname', 'test$(true)', 'test;true', '-test'])
+def test_manifest_invalid_service_name(name):
+    with pytest.raises(ManifestError, match='Service name'):
+        Manifest.marshal({'package': {'name': 'test', 'version': '1.0.0'},
+                          'service': {'name': name}})
+
+
+@pytest.mark.parametrize('name', ['test', 'test-service', 'test_service', 'test.service', '3test'])
+def test_manifest_safe_service_name(name):
+    manifest = Manifest.marshal({'package': {'name': 'test', 'version': '1.0.0'},
+                                 'service': {'name': name}})
+    assert manifest['service']['name'] == name
+
+
+@pytest.mark.parametrize('field', ['dependent', 'dependent-of', 'requires', 'requisite',
+                                 'wanted-by', 'after', 'before'])
+@pytest.mark.parametrize('name', ['../outside', 'test$(true)', 'test\nother', '-test'])
+def test_manifest_invalid_dependent_name(field, name):
+    with pytest.raises(ManifestError, match='Service name'):
+        Manifest.marshal({'package': {'name': 'test', 'version': '1.0.0'},
+                          'service': {'name': 'test', field: [name]}})
+
+
 def test_manifest_v1_mounts():
     manifest = Manifest.marshal({'version': '1.0.0', 'package': {'name': 'test',
                                                                  'version': '1.0.0'},

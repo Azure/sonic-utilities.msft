@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import shlex
 import sys
 import stat
 import subprocess
@@ -17,6 +18,7 @@ from config.config_mgmt import sonic_cfggen
 from sonic_cli_gen.generator import CliGenerator
 from sonic_package_manager import utils
 from sonic_package_manager.logger import log
+from sonic_package_manager.manifest import validate_service_identifiers, validate_service_name
 from sonic_package_manager.package import Package
 from sonic_package_manager.service_creator import (
     ETC_SONIC_PATH,
@@ -158,6 +160,7 @@ class ServiceCreator:
             None
         """
 
+        validate_service_identifiers(package.manifest['service'])
         try:
             self.generate_container_mgmt(package)
             self.generate_service_mgmt(package)
@@ -191,6 +194,7 @@ class ServiceCreator:
             None
         """
 
+        validate_service_identifiers(package.manifest['service'])
         name = package.manifest['service']['name']
         remove_if_exists(os.path.join(SYSTEMD_LOCATION, f'{name}.service'))
         remove_if_exists(os.path.join(SYSTEMD_LOCATION, f'{name}@.service'))
@@ -220,7 +224,7 @@ class ServiceCreator:
         """
 
         image_id = package.image_id
-        name = package.manifest['service']['name']
+        name = validate_service_name(package.manifest['service']['name'])
         container_spec = package.manifest['container']
         script_path = os.path.join(DOCKER_CTL_SCRIPT_LOCATION, f'{name}.sh')
         script_template = get_tmpl_path(DOCKER_CTL_SCRIPT_TEMPLATE)
@@ -232,19 +236,19 @@ class ServiceCreator:
         run_opt.append('-t')
 
         for volume in container_spec['volumes']:
-            run_opt.append(f'-v {volume}')
+            run_opt.extend(['-v', volume])
 
         for mount in container_spec['mounts']:
             mount_type, source, target = mount['type'], mount['source'], mount['target']
-            run_opt.append(f'--mount type={mount_type},source={source},target={target}')
+            run_opt.extend(['--mount', f'type={mount_type},source={source},target={target}'])
 
         for tmpfs_mount in container_spec['tmpfs']:
-            run_opt.append(f'--tmpfs {tmpfs_mount}')
+            run_opt.extend(['--tmpfs', tmpfs_mount])
 
         for env_name, value in container_spec['environment'].items():
-            run_opt.append(f'-e {env_name}={value}')
+            run_opt.extend(['-e', f'{env_name}={value}'])
 
-        run_opt = ' '.join(run_opt)
+        run_opt = ' '.join(shlex.quote(arg) for arg in run_opt)
         render_ctx = {
             'docker_container_name': name,
             'docker_image_id': image_id,
@@ -262,14 +266,23 @@ class ServiceCreator:
             None
         """
 
+        validate_service_identifiers(package.manifest['service'])
         name = package.manifest['service']['name']
         multi_instance_services = self.feature_registry.get_multi_instance_features()
         script_path = os.path.join(SERVICE_MGMT_SCRIPT_LOCATION, f'{name}.sh')
         scrip_template = get_tmpl_path(SERVICE_MGMT_SCRIPT_TEMPLATE)
+        action_commands = {}
+        for action in ('post-start-action', 'pre-shutdown-action'):
+            try:
+                args = shlex.split(package.manifest['service'][action])
+            except ValueError as err:
+                raise ServiceCreatorError(f'Invalid {action}: {err}') from err
+            action_commands[action] = ' '.join(shlex.quote(arg) for arg in args)
         render_ctx = {
             'source': get_tmpl_path(SERVICE_MGMT_SCRIPT_TEMPLATE),
             'manifest': package.manifest.unmarshal(),
             'multi_instance_services': multi_instance_services,
+            'action_commands': action_commands,
         }
         render_template(scrip_template, script_path, render_ctx, executable=True)
         log.info(f'generated {script_path}')
@@ -283,6 +296,7 @@ class ServiceCreator:
             None
         """
 
+        validate_service_identifiers(package.manifest['service'])
         name = package.manifest['service']['name']
         multi_instance_services = self.feature_registry.get_multi_instance_features()
 
@@ -331,6 +345,7 @@ class ServiceCreator:
             None.
         """
 
+        validate_service_identifiers(package.manifest['service'])
         name = package.manifest['service']['name']
         dependent_of = package.manifest['service']['dependent-of']
         host_service = package.manifest['service']['host-service']

@@ -10606,6 +10606,17 @@ SONiC packages are available as prebuilt Docker images and meant to be installed
 
 The *sonic-package-manager* is a command line tool to manage (e.g. install, upgrade or uninstall) SONiC Packages.
 
+Package manifest service names must start with an ASCII letter or digit and contain only
+ASCII letters, digits, underscores, dots or hyphens. Container volumes, mounts, tmpfs
+options and environment values are passed as literal Docker arguments, not shell expressions.
+The same service-name rules apply to `requires`, `requisite`, `wanted-by`, `after`,
+`before`, `dependent` and `dependent-of` entries.
+The `post-start-action` and `pre-shutdown-action` fields specify a command and
+shell-quoted arguments to execute inside the container. Host-shell expansion,
+redirection and command chaining are not supported. If an action needs shell
+expressions, explicitly invoke a shell available inside the container, for example
+`sh -c 'command1 && command2'`.
+
 **sonic-package-manager list**
 
 This command lists all available SONiC packages, their desription, installed version and installation status.

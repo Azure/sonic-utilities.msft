@@ -2,6 +2,7 @@
 
 from abc import ABC
 from dataclasses import dataclass
+import re
 from typing import Optional, List, Dict, Any
 
 from sonic_package_manager.constraint import (
@@ -10,6 +11,23 @@ from sonic_package_manager.constraint import (
 )
 from sonic_package_manager.errors import ManifestError
 from sonic_package_manager.version import Version
+
+
+def validate_service_name(name):
+    """Reject service names unsafe for generated paths and shell scripts."""
+    if not isinstance(name, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) is None:
+        raise ManifestError('Service name must start with an alphanumeric character '
+                            'and contain only alphanumeric characters, underscores, dots or hyphens')
+    return name
+
+
+def validate_service_identifiers(service):
+    """Validate identifiers used in generated shell, systemd and dependency files."""
+    validate_service_name(service['name'])
+    for field in ('requires', 'requisite', 'wanted-by', 'after', 'before',
+                  'dependent', 'dependent-of'):
+        for name in service[field]:
+            validate_service_name(name)
 
 
 class ManifestSchema:
@@ -74,6 +92,12 @@ class ManifestSchema:
 
         def unmarshal(self, value):
             return value
+
+    class ServiceNameMarshaller(DefaultMarshaller):
+        """Validate service names before they reach generated host files."""
+
+        def marshal(self, value):
+            return validate_service_name(super().marshal(value))
 
     @dataclass
     class ListMarshaller(Marshaller):
@@ -184,14 +208,14 @@ class ManifestSchema:
             ManifestField('debug-dump', DefaultMarshaller(str), ''),
         ]),
         ManifestRoot('service', [
-            ManifestField('name', DefaultMarshaller(str)),
-            ManifestArray('requires', DefaultMarshaller(str)),
-            ManifestArray('requisite', DefaultMarshaller(str)),
-            ManifestArray('wanted-by', DefaultMarshaller(str)),
-            ManifestArray('after', DefaultMarshaller(str)),
-            ManifestArray('before', DefaultMarshaller(str)),
-            ManifestArray('dependent', DefaultMarshaller(str)),
-            ManifestArray('dependent-of', DefaultMarshaller(str)),
+            ManifestField('name', ServiceNameMarshaller(str)),
+            ManifestArray('requires', ServiceNameMarshaller(str)),
+            ManifestArray('requisite', ServiceNameMarshaller(str)),
+            ManifestArray('wanted-by', ServiceNameMarshaller(str)),
+            ManifestArray('after', ServiceNameMarshaller(str)),
+            ManifestArray('before', ServiceNameMarshaller(str)),
+            ManifestArray('dependent', ServiceNameMarshaller(str)),
+            ManifestArray('dependent-of', ServiceNameMarshaller(str)),
             ManifestField('post-start-action', DefaultMarshaller(str), ''),
             ManifestField('pre-shutdown-action', DefaultMarshaller(str), ''),
             ManifestField('asic-service', DefaultMarshaller(bool), False),

@@ -3,12 +3,14 @@
 import os
 import sys
 import copy
+import subprocess
 from unittest.mock import Mock, MagicMock, call, patch
 
 import pytest
 
 from sonic_package_manager.database import PackageEntry
 from sonic_package_manager.manifest import Manifest
+from sonic_package_manager.errors import ManifestError
 from sonic_package_manager.metadata import Metadata
 from sonic_package_manager.package import Package
 from sonic_package_manager.service_creator.creator import *
@@ -126,6 +128,146 @@ def test_service_creator_with_timer_unit(sonic_fs, manifest, service_creator):
     service_creator.create(package)
 
     assert sonic_fs.exists(os.path.join(SYSTEMD_LOCATION, 'test.timer'))
+
+
+@pytest.mark.parametrize('value', ['value with spaces', "single'quote\"double",
+                                  'value; :', '$(printf injected)', '`printf injected`',
+                                  'first\nsecond'])
+def test_container_options_remain_literal(manifest, service_creator, tmp_path, value):
+    manifest['container'].update({
+        'volumes': [f'/host/{value}:/container'],
+        'mounts': [{'type': 'bind', 'source': f'/host/{value}', 'target': '/container'}],
+        'tmpfs': [f'/tmp/{value}:rw'],
+        'environment': {'TEST_VALUE': value},
+    })
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    template = tmp_path / 'container.j2'
+    script = tmp_path / 'test.sh'
+    template.write_text(
+        'docker() { printf "%s\\\\0" "$@"; }\n'
+        'docker create {{ docker_image_run_opt }}\n'
+    )
+    with patch('sonic_package_manager.service_creator.creator.get_tmpl_path',
+               return_value=str(template)), \
+            patch('sonic_package_manager.service_creator.creator.DOCKER_CTL_SCRIPT_LOCATION',
+                  str(tmp_path)):
+        service_creator.generate_container_mgmt(package)
+
+    result = subprocess.run(['bash', str(script)], check=True, stdout=subprocess.PIPE)
+    assert result.stdout.decode().split('\0')[:-1] == [
+        'create', '--privileged', '-t',
+        '-v', f'/host/{value}:/container',
+        '--mount', f'type=bind,source=/host/{value},target=/container',
+        '--tmpfs', f'/tmp/{value}:rw',
+        '-e', f'TEST_VALUE={value}',
+    ]
+
+
+@pytest.mark.parametrize('operation', ['create', 'remove', 'generate_container_mgmt',
+                                       'generate_service_mgmt', 'generate_systemd_service',
+                                       'update_dependent_list_file'])
+def test_unsafe_service_name_rejected_before_io(manifest, service_creator, operation):
+    manifest['service']['name'] = '../outside'
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    with patch('sonic_package_manager.service_creator.creator.render_template') as render, \
+            patch('sonic_package_manager.service_creator.creator.remove_if_exists') as remove:
+        with pytest.raises(ManifestError, match='Service name'):
+            getattr(service_creator, operation)(package)
+    render.assert_not_called()
+    remove.assert_not_called()
+
+
+@pytest.mark.parametrize('action,operation', [('post-start-action', 'start'),
+                                            ('pre-shutdown-action', 'stop')])
+@pytest.mark.parametrize('command,args', [
+    ('printf "%s" "value with spaces"', ['printf', '%s', 'value with spaces']),
+    ('printf "%s" "$(printf injected)"', ['printf', '%s', '$(printf injected)']),
+    ("printf '%s' '`printf injected`'", ['printf', '%s', '`printf injected`']),
+    ("printf '%s' 'single\\quote\nsecond'", ['printf', '%s', 'single\\quote\nsecond']),
+    ('printf value; printf injected', ['printf', 'value;', 'printf', 'injected']),
+    ("sh -c 'printf \"%s\" \"value; literal\"'",
+     ['sh', '-c', 'printf "%s" "value; literal"']),
+])
+def test_service_actions_remain_inside_container(manifest, service_creator, tmp_path,
+                                                action, operation, command, args):
+    manifest['service'][action] = command
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    template = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), '../../sonic-utilities-data/templates/service_mgmt.sh.j2'))
+    with patch('sonic_package_manager.service_creator.creator.get_tmpl_path',
+               return_value=template), \
+            patch('sonic_package_manager.service_creator.creator.SERVICE_MGMT_SCRIPT_LOCATION',
+                  str(tmp_path)):
+        service_creator.generate_service_mgmt(package)
+
+    script = tmp_path / 'test.sh'
+    subprocess.run(['bash', '-n', str(script)], check=True)
+    functions = script.read_text().split('\nOP=$1', 1)[0]
+    harness = functions + '''
+debug() { :; }
+function /usr/bin/test.sh() { :; }
+docker() { printf "%s\\\\0" "$@"; }
+WARM_BOOT=false
+FAST_BOOT=false
+DEV=0
+''' + operation
+    result = subprocess.run(['bash'], input=harness.encode(), check=True,
+                            stdout=subprocess.PIPE)
+    assert result.stdout.decode().split('\0')[:-1] == ['exec', '-t', 'test0'] + args
+
+
+@pytest.mark.parametrize('action', ['post-start-action', 'pre-shutdown-action'])
+def test_invalid_service_action_rejected_before_render(manifest, service_creator, action):
+    manifest['service'][action] = "printf 'unterminated"
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    with patch('sonic_package_manager.service_creator.creator.render_template') as render:
+        with pytest.raises(ServiceCreatorError, match=f'Invalid {action}'):
+            service_creator.generate_service_mgmt(package)
+    render.assert_not_called()
+
+
+def test_unsafe_dependent_rejected_before_render(manifest, service_creator):
+    manifest['service']['dependent'] = ['test$(true)']
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    with patch('sonic_package_manager.service_creator.creator.render_template') as render:
+        with pytest.raises(ManifestError, match='Service name'):
+            service_creator.generate_service_mgmt(package)
+    render.assert_not_called()
+
+
+@pytest.mark.parametrize('field', ['requires', 'requisite', 'wanted-by', 'after', 'before'])
+@pytest.mark.parametrize('operation', ['create', 'generate_systemd_service'])
+def test_systemd_directive_injection_rejected(manifest, service_creator, field, operation):
+    manifest['service'][field] = ['database\n[Service]\nExecStart=/bin/false']
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    with patch('sonic_package_manager.service_creator.creator.render_template') as render, \
+            patch.object(service_creator, 'remove') as remove:
+        with pytest.raises(ManifestError, match='Service name'):
+            getattr(service_creator, operation)(package)
+    render.assert_not_called()
+    remove.assert_not_called()
+
+
+@pytest.mark.parametrize('multi_instance', [False, True])
+def test_systemd_dependencies_remain_valid(manifest, service_creator, tmp_path, multi_instance):
+    manifest['service']['asic-service'] = multi_instance
+    manifest['service']['delayed'] = True
+    package = Package(PackageEntry('test', 'azure/sonic-test'), Metadata(manifest))
+    templates = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), '../../sonic-utilities-data/templates'))
+    service_creator.feature_registry.get_multi_instance_features.return_value = ['database']
+    with patch('sonic_package_manager.service_creator.creator.TEMPLATES_PATH', templates), \
+            patch('sonic_package_manager.service_creator.creator.SYSTEMD_LOCATION', str(tmp_path)):
+        service_creator.generate_systemd_service(package)
+    unit = (tmp_path / 'test.service').read_text()
+    assert 'Requires=database.service\n' in unit
+    assert 'ExecStart=/usr/local/bin/test.sh wait\n' in unit
+    assert 'Unit=test.service\n' in (tmp_path / 'test.timer').read_text()
+    if multi_instance:
+        unit = (tmp_path / 'test@.service').read_text()
+        assert 'Requires=database@%i.service\n' in unit
+        assert 'ExecStart=/usr/local/bin/test.sh wait %i\n' in unit
+        assert 'Unit=test@%i.service\n' in (tmp_path / 'test@.timer').read_text()
 
 
 def test_service_creator_with_debug_dump(sonic_fs, manifest, service_creator):

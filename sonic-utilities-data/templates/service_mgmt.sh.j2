@@ -96,8 +96,8 @@ function start() {
     /usr/bin/${SERVICE}.sh start $DEV
     debug "Started ${SERVICE}$DEV service..."
 
-{%- if manifest.service["post-start-action"] %}
-    docker exec -t ${SERVICE}${DEV} {{ manifest.service["post-start-action"] }}
+{%- if action_commands["post-start-action"] %}
+    docker exec -t "${SERVICE}${DEV}" {{ action_commands["post-start-action"] }}
 {%- endif %}
 }
 
@@ -114,8 +114,8 @@ function wait() {
 function stop() {
     debug "Stopping ${SERVICE}$DEV service..."
 
-{%- if manifest.service["pre-shutdown-action"] %}
-    docker exec -t ${SERVICE}${DEV} {{ manifest.service["pre-shutdown-action"] }}
+{%- if action_commands["pre-shutdown-action"] %}
+    docker exec -t "${SERVICE}${DEV}" {{ action_commands["pre-shutdown-action"] }}
 {%- endif %}
 
     # For WARM/FAST boot do not perform service stop
