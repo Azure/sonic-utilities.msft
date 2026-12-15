@@ -2,7 +2,7 @@
 
 import argparse
 import os
-import _pickle as pickle
+import json
 import sys
 
 from natsort import natsorted
@@ -48,6 +48,19 @@ diff_column_positions = set([0, 1])
 FLOW_COUNTER_TABLE_PREFIX = "COUNTERS:"
 RATES_TABLE_PREFIX = 'RATES:'
 PPS_FIELD = 'RX_PPS'
+
+
+def load_cached_stats(path):
+    """Read JSON counters without interpreting legacy serialized objects."""
+    try:
+        with open(path) as cache_file:
+            data = json.load(cache_file)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a counter dictionary")
+        return data
+    except (ValueError, UnicodeError):
+        sys.exit(f"Invalid or legacy counter cache '{path}'. "
+                 "Remove this cache file and clear counters again.")
 
 
 class FlowCounterStats(object):
@@ -185,8 +198,8 @@ class FlowCounterStats(object):
             if os.path.exists(self.data_file):
                 os.remove(self.data_file)
 
-            with open(self.data_file, 'wb') as f:
-                pickle.dump(data, f)
+            with open(self.data_file, 'w') as f:
+                json.dump(data, f)
         except IOError as e:
             print('Failed to save statistic - {}'.format(repr(e)))
 
@@ -200,8 +213,7 @@ class FlowCounterStats(object):
             return None
 
         try:
-            with open(self.data_file, 'rb') as f:
-                data = pickle.load(f)
+            data = load_cached_stats(self.data_file)
         except IOError as e:
             print('Failed to load statistic - {}'.format(repr(e)))
             return None
