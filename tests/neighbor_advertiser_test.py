@@ -18,6 +18,29 @@ neighbor_advertiser = load_module_from_source('neighbor_advertiser', neighbor_ad
 
 
 class TestNeighborAdvertiser(object):
+    def test_wrapped_ferret_request_verifies_tls(self):
+        response = mock.Mock()
+        request = {'switchInfo': {'name': 'test-switch'}}
+        with mock.patch.object(neighbor_advertiser.requests, 'post', return_value=response) as post:
+            assert neighbor_advertiser.wrapped_ferret_request(request, 'https://ferret.example') is response
+        post.assert_called_once_with('https://ferret.example', json=request,
+                                     timeout=neighbor_advertiser.DEFAULT_REQUEST_TIMEOUT, verify=True)
+        response.raise_for_status.assert_called_once_with()
+
+    def test_wrapped_ferret_request_rejects_untrusted_tls(self):
+        error = neighbor_advertiser.requests.exceptions.SSLError('untrusted certificate')
+        with mock.patch.object(neighbor_advertiser.requests, 'post', side_effect=error) as post:
+            with pytest.raises(neighbor_advertiser.requests.exceptions.SSLError):
+                neighbor_advertiser.wrapped_ferret_request({}, 'https://ferret.example')
+        assert post.call_count == 1
+
+    def test_wrapped_ferret_request_propagates_http_error(self):
+        response = mock.Mock()
+        response.raise_for_status.side_effect = neighbor_advertiser.requests.exceptions.HTTPError('403')
+        with mock.patch.object(neighbor_advertiser.requests, 'post', return_value=response):
+            with pytest.raises(neighbor_advertiser.requests.exceptions.HTTPError):
+                neighbor_advertiser.wrapped_ferret_request({}, 'https://ferret.example')
+
     @pytest.fixture
     def set_up(self):
         neighbor_advertiser.connect_config_db()

@@ -11152,6 +11152,13 @@ If the SONiC system was running for quite some time `show techsupport` will prod
   admin@sonic:~$ show techsupport --since='hour ago' # Will collect syslog and core files for the last one hour
   ```
 
+### Neighbor advertiser HTTPS trust
+
+`neighbor_advertiser` verifies the Ferret HTTPS endpoint's certificate and hostname
+(or IP address). Deploy the approved CA chain before use; for a private CA, Requests
+supports the `REQUESTS_CA_BUNDLE` environment variable pointing to a PEM CA bundle.
+Certificate errors fail the request and are logged; there is no insecure retry.
+
 ### Debug Dumps
 
 In SONiC, there usually exists a set of tables related/relevant to a particular module. All of these might have to be looked at to confirm whether any configuration update is properly applied and propagated. This utility comes in handy because it prints a unified view of the redis-state for a given module
