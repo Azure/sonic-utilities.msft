@@ -2651,6 +2651,11 @@ Go Back To [Beginning of the document](#) or [Beginning of this section](#dhcp-r
 
 This section explains all the Configurable Drop Counters show commands and configuration options that are supported in SONiC.
 
+Counter checkpoints used by `dropstat`, `flow_counters_stat`, `intfstat`, `pfcstat`,
+`pg-drop`, `portstat`, `queuestat` and `tunnelstat` use JSON. Older pickle checkpoints
+cannot be read. After upgrading, remove the affected command's old checkpoint files
+from your user cache and clear those counters again. This resets the counter baseline.
+
 ### Drop Counters show commands
 
 **show dropcounters capabilities**
