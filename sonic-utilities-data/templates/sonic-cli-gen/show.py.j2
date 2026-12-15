@@ -1,5 +1,5 @@
 {% from "common.j2" import cli_name -%}
-"""
+{% set module_doc %}
 Auto-generated show CLI plugin.
 {% if source_template is defined %}
 Source template: {{ source_template }}
@@ -7,7 +7,8 @@ Source template: {{ source_template }}
 {% if source_yang_module is defined %}
 Source YANG module: {{ source_yang_module }}
 {% endif %}
-"""
+{% endset %}
+{{ module_doc|py_literal }}
 
 import click
 import tabulate
@@ -90,7 +91,7 @@ Result:
 {%- for attr in attrs|rejectattr("group", "defined") %}
     format_attr_value(
         {{ entry }},
-        {{ attr }}
+        {{ attr|py_literal }}
     ),
 {%- endfor %}
 {%- for group, attrs in attrs|selectattr("group", "defined")|groupby("group") %}
@@ -98,13 +99,13 @@ Result:
 {%- for attr in attrs %}
     format_attr_value(
         {{ entry }},
-        {{ attr }}
+        {{ attr|py_literal }}
     ),
 {%- endfor %}
 {%- else %}
     format_group_value(
         {{ entry }},
-        {{ attrs }}
+        {{ attrs|py_literal }}
     ),
 {%- endif %}
 {%- endfor %}
@@ -134,15 +135,15 @@ Result:
 {% macro gen_header(attrs) -%}
 [
 {% for attr in attrs|rejectattr("group", "defined") -%}
-    "{{ column_name(attr.name) }}",
+    {{ column_name(attr.name)|py_literal }},
 {% endfor -%}
 {% for group, attrs in attrs|selectattr("group", "defined")|groupby("group") -%}
 {%- if group == "" %}
 {% for attr in attrs -%}
-    "{{ column_name(attr.name) }}",
+    {{ column_name(attr.name)|py_literal }},
 {% endfor -%}
 {%- else %}
-    "{{ column_name(group) }}",
+    {{ column_name(group)|py_literal }},
 {%- endif %}
 {% endfor -%}
 ]
@@ -160,10 +161,10 @@ def TABLE_NAME():
 
     pass
 #}
-@click.group(name="{{ cli_name(table.name) }}",
+@click.group(name={{ cli_name(table.name)|py_literal }},
              cls=clicommon.AliasedGroup)
-def {{ table.name }}():
-    """ {{ table.description }} """
+def {{ table.name|py_identifier }}():
+    {{ (" " ~ table.description ~ " ")|py_literal }}
 
     pass
 
@@ -177,16 +178,16 @@ E.g:
 def TABLE_NAME_object_name(db):
     ...
 #}
-@{{ table.name }}.command(name="{{ cli_name(object.name) }}")
+@{{ table.name|py_identifier }}.command(name={{ cli_name(object.name)|py_literal }})
 @clicommon.pass_db
-def {{ table.name }}_{{ object.name }}(db):
-    """ {{ object.description }} """
+def {{ (table.name ~ "_" ~ object.name)|py_identifier }}(db):
+    {{ (" " ~ object.description ~ " ")|py_literal }}
 
     header = {{ gen_header(object.attrs) }}
     body = []
 
-    table = db.cfgdb.get_table("{{ table.name }}")
-    entry = table.get("{{ object.name }}", {})
+    table = db.cfgdb.get_table({{ table.name|py_literal }})
+    entry = table.get({{ object.name|py_literal }}, {})
     row = {{ gen_row("entry", object.attrs) }}
     body.append(row)
     click.echo(tabulate.tabulate(body, header))
@@ -194,10 +195,10 @@ def {{ table.name }}_{{ object.name }}(db):
 {% endfor %}
 {% elif "dynamic-objects" in table %}
 {% if table["dynamic-objects"]|length > 1 %}
-@click.group(name="{{ cli_name(table.name) }}",
+@click.group(name={{ cli_name(table.name)|py_literal }},
              cls=clicommon.AliasedGroup)
-def {{ table.name }}():
-    """ {{ table.description }} """
+def {{ table.name|py_identifier }}():
+    {{ (" " ~ table.description ~ " ")|py_literal }}
 
     pass
 {% endif %}
@@ -212,17 +213,17 @@ def {{ table.name }}():
 {% endif %}
 
 {# Generate an implementation to display table. #}
-@{{ group }}.group(name="{{ cli_name(name) }}",
+@{{ group|py_identifier }}.group(name={{ cli_name(name)|py_literal }},
              cls=clicommon.AliasedGroup,
              invoke_without_command=True)
 @clicommon.pass_db
-def {{ name }}(db):
-    """ {{ object.description }} [Callable command group] """
+def {{ name|py_identifier }}(db):
+    {{ (" " ~ object.description ~ " [Callable command group] ")|py_literal }}
 
     header = {{ gen_header(object["keys"] + object.attrs) }}
     body = []
 
-    table = db.cfgdb.get_table("{{ table.name }}")
+    table = db.cfgdb.get_table({{ table.name|py_literal }})
     for key in natsort.natsorted(table):
         entry = table[key]
         if not isinstance(key, tuple):
@@ -247,8 +248,8 @@ def register(cli):
     """
 
 {%- for table in tables %}
-    cli_node = {{ table.name }}
+    cli_node = {{ table.name|py_identifier }}
     if cli_node.name in cli.commands:
         raise Exception(f"{cli_node.name} already exists in CLI")
-    cli.add_command({{ table.name }})
+    cli.add_command({{ table.name|py_identifier }})
 {%- endfor %}
