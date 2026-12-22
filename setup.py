@@ -196,6 +196,7 @@ setup(
         'scripts/storm_control.py',
         'scripts/verify_image_sign.sh',
         'scripts/verify_image_sign_common.sh',
+        'scripts/secure_boot_enroll_db.sh',
         'scripts/check_db_integrity.py',
         'scripts/sysreadyshow',
         'scripts/wredstat',
@@ -229,6 +230,7 @@ setup(
             'show = show.main:cli',
             'sonic-clear = clear.main:cli',
             'sonic-installer = sonic_installer.main:sonic_installer',
+            'remove_stale_db_certs.py = sonic_installer.secure_boot_db:main',
             'sonic_installer = sonic_installer.main:sonic_installer',  # Deprecated
             'sonic-package-manager = sonic_package_manager.main:cli',
             'spm = sonic_package_manager.main:cli',

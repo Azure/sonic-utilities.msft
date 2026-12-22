@@ -21,6 +21,7 @@ from .common import (
     DOCKERDIR_NAME,
 )
 from .exception import SonicRuntimeException
+from . import secure_boot_db
 
 SYSLOG_IDENTIFIER = "sonic-installer"
 LOG_ERR = logger.Logger.LOG_PRIORITY_ERROR
@@ -595,7 +596,9 @@ def install(url, force, skip_platform_check=False, skip_migration=False, skip_pa
             raise click.Abort()
 
         if bootloader.is_secure_upgrade_image_verification_supported():
-            echo_and_log("Verifing image {} signature...".format(binary_image_version))
+            echo_and_log("Enrolling image {} Secure Boot db certificate...".format(binary_image_version))
+            bootloader.enroll_image_secure_boot_keys(image_path)
+            echo_and_log("Verifying image {} signature...".format(binary_image_version))
             if not bootloader.verify_image_sign(image_path):
                 echo_and_log('Error: Failed verify image signature', LOG_ERR)
                 raise click.Abort()
@@ -718,6 +721,32 @@ def get_fips(image):
     else:
        click.echo("FIPS is disabled")
 
+
+def prune_stale_db_certs(bootloader):
+    """ Trim the UEFI db to certificates that still sign an installed image.
+
+    Best-effort and fail-closed: any problem skips pruning with a warning and never
+    affects the image removal that already happened.
+    """
+    try:
+        config = secure_boot_db.Config.from_env()
+        secure_boot_db.ensure_efivars(config)
+        state = secure_boot_db.secure_boot_state(config)
+        if state != "enabled":
+            if state == "unknown":
+                echo_and_log("Warning: Secure Boot state is unknown; skipping db certificate pruning",
+                             LOG_WARN, fg="yellow")
+            return
+        secure_boot_db.prune_db_certificates(
+            config,
+            images=bootloader.get_installed_images(),
+            commit=True,
+        )
+    except (secure_boot_db.ScriptError, OSError, subprocess.SubprocessError) as e:
+        echo_and_log("Warning: Secure Boot db prune failed: {}. Verify db before rebooting".format(e),
+                     LOG_WARN, fg="yellow")
+
+
 # Uninstall image
 @sonic_installer.command('remove')
 @click.option('-y', '--yes', is_flag=True, callback=abort_if_false,
@@ -736,6 +765,7 @@ def remove(image):
         sys.exit(1)
     # TODO: check if image is next boot or default boot and fix these
     bootloader.remove_image(image)
+    prune_stale_db_certs(bootloader)
 
 
 # Retrieve version from binary image file and print to screen
@@ -775,6 +805,8 @@ def cleanup():
 
     if image_removed == 0:
         echo_and_log("No image(s) to remove")
+    else:
+        prune_stale_db_certs(bootloader)
 
 
 DOCKER_CONTAINER_LIST = [
